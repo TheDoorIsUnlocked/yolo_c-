@@ -83,6 +83,10 @@ bool IpcServer::start(const std::string &sockPath, const std::string &shmName,
     err = std::string("listen failed: ") + strerror(errno);
     return false;
   }
+  // Non-blocking accept so the accept loop can observe stop() promptly
+  // (otherwise shutdown can deadlock joining a thread blocked in accept()).
+  int flags = fcntl(listenFd_, F_GETFL, 0);
+  fcntl(listenFd_, F_SETFL, flags | O_NONBLOCK);
 
   running_ = true;
   acceptThread_ = std::thread(&IpcServer::acceptLoop, this);
@@ -92,17 +96,24 @@ bool IpcServer::start(const std::string &sockPath, const std::string &shmName,
 void IpcServer::acceptLoop() {
   while (running_) {
     int fd = accept(listenFd_, nullptr, nullptr);
-    if (fd < 0) {
-      if (!running_) break;
+    if (fd >= 0) {
+      int flags = fcntl(fd, F_GETFL, 0);
+      fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+      {
+        std::lock_guard<std::mutex> lk(muClients_);
+        clients_.push_back(fd);
+      }
+      std::thread(&IpcServer::clientLoop, this, fd).detach();
       continue;
     }
-    int flags = fcntl(fd, F_GETFL, 0);
-    fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-    {
-      std::lock_guard<std::mutex> lk(muClients_);
-      clients_.push_back(fd);
+    if (errno == EAGAIN || errno == EWOULDBLOCK) {
+      struct timespec ts {0, 10 * 1000 * 1000};
+      nanosleep(&ts, nullptr);
+      continue;
     }
-    std::thread(&IpcServer::clientLoop, this, fd).detach();
+    if (!running_) break;
+    struct timespec ts {0, 50 * 1000 * 1000};
+    nanosleep(&ts, nullptr);
   }
 }
 
@@ -165,17 +176,24 @@ bool IpcServer::publishPreview(const uint8_t *bgr, int w, int h,
   if (!frameBase_ || header_->frameBytes < static_cast<size_t>(w) * h * 3) {
     return false;
   }
+  // Seqlock: odd seq = writer active (frame may be torn), even seq = coherent.
+  // Readers retry while seq is odd or if it changed during their read.
+  __atomic_store_n(&header_->seq, seq_ + 1, __ATOMIC_RELEASE);
   memcpy(frameBase_, bgr, static_cast<size_t>(w) * h * 3);
   header_->w = w;
   header_->h = h;
   header_->tsMs = tsMs;
-  ++seq_;
+  seq_ += 2;
   __atomic_store_n(&header_->seq, seq_, __ATOMIC_RELEASE);
   return true;
 }
 
 void IpcServer::stop() {
   running_ = false;
+  if (listenFd_ >= 0) {
+    close(listenFd_);  // wake the accept loop
+    listenFd_ = -1;
+  }
   if (acceptThread_.joinable()) acceptThread_.join();
   {
     std::lock_guard<std::mutex> lk(muClients_);

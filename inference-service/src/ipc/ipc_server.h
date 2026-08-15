@@ -12,7 +12,8 @@
 // Layout: header (64 bytes) followed by w*h*3 BGR bytes.
 struct PreviewHeader {
   uint64_t magic;   // kPreviewMagic
-  uint64_t seq;     // incremented after each frame write (release semantics)
+  uint64_t seq;     // seqlock: odd = writer active; even = coherent frame
+                    // (incremented by 2 per published frame, release store)
   int32_t w, h;
   uint64_t tsMs;
   uint64_t frameBytes;

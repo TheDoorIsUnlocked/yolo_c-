@@ -12,7 +12,9 @@ struct CameraFrame {
 };
 
 // Hikvision GigE camera capture wrapper (MVS SDK).
-// - BayerRG8 3072x2048, continuous grab
+// - MV-CU060-10GC: PixelFormat reports "BayerRG8", but the byte stream is
+//   Bayer BG in OpenCV's convention -> debayer with cv::COLOR_BayerBG2BGR.
+// - 3072x2048, continuous grab
 // - double buffering: GetOneFrameTimeout returns pointers into preallocated
 //   buffers, so downstream code can process zero-copy.
 class MvsCamera {

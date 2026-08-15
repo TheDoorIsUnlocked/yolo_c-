@@ -13,6 +13,8 @@ PREVIEW_W = 720
 PREVIEW_H = 480
 
 # PreviewHeader: magic(u64) seq(u64) w(i32) h(i32) tsMs(u64) frameBytes(u64)
+# seq is a seqlock: odd while the writer is copying a frame, even when the
+# frame is coherent; it increases by 2 per published frame.
 PREVIEW_HEADER = struct.Struct("<QQiiQQ")
 PREVIEW_HEADER_SIZE = PREVIEW_HEADER.size
 

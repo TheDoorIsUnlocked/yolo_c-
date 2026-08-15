@@ -13,6 +13,14 @@
 
 namespace {
 
+// MV-CU060-10GC declares PixelFormat "BayerRG8" over GigE Vision, but the
+// delivered byte stream is Bayer BG in OpenCV's phase convention. Verified on
+// the live camera (2026-08-15): MVS SDK's own BayerRG8->RGB conversion matches
+// cv::COLOR_BayerBG2BGR with MAE 0.63, while cv::COLOR_BayerRG2BGR differs
+// (R/B swapped, MAE 3.58). testdata/355_bayer.raw follows the same BG layout.
+const int kBayerCvtCode = cv::COLOR_BayerBG2BGR;
+const int kBayerCvtCodeEA = cv::COLOR_BayerBG2BGR_EA;
+
 double Ms() {
   using namespace std::chrono;
   return duration_cast<duration<double, std::milli>>(
@@ -63,14 +71,14 @@ bool GpuPreprocessor::process(const uint8_t *bayerHost, float *tensorDevice,
   t0 = Ms();
   bool ok = false;
   try {
-    cv::cuda::cvtColor(bayer_, bgr_, cv::COLOR_BayerRG2BGR, 3, stream);
+    cv::cuda::cvtColor(bayer_, bgr_, kBayerCvtCode, 3, stream);
     ok = true;
   } catch (const cv::Exception &) {
     try {
-      cv::cuda::cvtColor(bayer_, bgr_, cv::COLOR_BayerRG2BGR_EA, 3, stream);
+      cv::cuda::cvtColor(bayer_, bgr_, kBayerCvtCodeEA, 3, stream);
       ok = true;
     } catch (const cv::Exception &e) {
-      err = std::string("cuda cvtColor BayerRG2BGR failed: ") + e.what();
+      err = std::string("cuda cvtColor BayerBG2BGR failed: ") + e.what();
       return false;
     }
   }
@@ -127,6 +135,22 @@ bool GpuPreprocessor::downloadBgr(cv::Mat &dst, cv::cuda::Stream &stream,
   dst.create(target_, target_, CV_8UC3);
   padded_.download(dst, stream);
   cudaError_t ce = cudaStreamSynchronize(cv::cuda::StreamAccessor::getStream(stream));
+  if (ce != cudaSuccess) {
+    err = std::string("cudaStreamSynchronize: ") + cudaGetErrorString(ce);
+    return false;
+  }
+  return true;
+}
+
+bool GpuPreprocessor::downloadResizedBgr(cv::Mat &dst, int outW, int outH,
+                                         cv::cuda::Stream &stream,
+                                         std::string &err) {
+  cv::cuda::resize(bgr_, preview_, cv::Size(outW, outH), 0, 0,
+                   cv::INTER_LINEAR, stream);
+  dst.create(outH, outW, CV_8UC3);
+  preview_.download(dst, stream);
+  cudaError_t ce =
+      cudaStreamSynchronize(cv::cuda::StreamAccessor::getStream(stream));
   if (ce != cudaSuccess) {
     err = std::string("cudaStreamSynchronize: ") + cudaGetErrorString(ce);
     return false;

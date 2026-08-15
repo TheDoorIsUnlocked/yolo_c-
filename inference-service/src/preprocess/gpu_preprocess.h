@@ -26,6 +26,11 @@ class GpuPreprocessor {
   // for preview/drawing.
   bool downloadBgr(cv::Mat &dst, cv::cuda::Stream &stream, std::string &err);
 
+  // Downloads the full-frame BGR image resized to (outW x outH) on the GPU,
+  // preserving aspect ratio (used for the live preview).
+  bool downloadResizedBgr(cv::Mat &dst, int outW, int outH,
+                          cv::cuda::Stream &stream, std::string &err);
+
   const LetterboxParams &letterbox() const { return lb_; }
 
   double msUpload = 0, msBayer = 0, msResize = 0, msBorder = 0, msColor = 0,
@@ -34,7 +39,7 @@ class GpuPreprocessor {
  private:
   int w_ = 0, h_ = 0, target_ = 0;
   LetterboxParams lb_;
-  cv::cuda::GpuMat bayer_, bgr_, resized_, padded_, rgb_, rgb32_;
+  cv::cuda::GpuMat bayer_, bgr_, resized_, padded_, rgb_, rgb32_, preview_;
   std::vector<cv::cuda::GpuMat> planes_;
   size_t tensorBytes_ = 0;
 };

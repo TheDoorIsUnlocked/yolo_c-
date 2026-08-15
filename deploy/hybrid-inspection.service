@@ -1,0 +1,18 @@
+[Unit]
+Description=Hybrid Inspection Service (YOLO TRT + GigE camera)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/yolo_c++
+ExecStart=/home/ubuntu/yolo_c++/build/service_main --source camera:192.168.0.253 --engine models/3631_fp16.engine --names models/3631.names --log-dir /home/ubuntu/yolo_c++/out/records
+Environment=MVCAM_COMMON_RUNENV=/opt/MVS/lib
+Restart=always
+RestartSec=3
+TimeoutStopSec=20
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target

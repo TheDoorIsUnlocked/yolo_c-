@@ -426,7 +426,8 @@ tools/test_client.py                           # 无头 IPC 自检
   - 服务→客户端：状态心跳（1Hz）+ 每帧检测消息
   - 检测消息：`{"seq":N,"ts_ms":...,"frame":{"w","h"},"detections":[{id,cls,conf,xyxy}]}`
 - 预览帧：POSIX 共享内存 `/hvs_preview`，64B 头（magic/seq/w/h/ts/frameBytes）+
-  720×480 BGR，seq 递增做无锁同步，读取端双重检查防撕裂
+  720×480 BGR（相机全幅 3:2 等比缩放，无拉伸）；seq 为 seqlock（奇数=写入中），
+  读取端重试防撕裂
 
 ### 13.3 验证结果（真机 MV-CU060-10GC）
 
@@ -454,3 +455,34 @@ tools/test_client.py                           # 无头 IPC 自检
 - `id` 目前为每帧序号（M4 接 ByteTrack 后为稳定目标 ID）
 - 界面支持 conf 滑杆（实时下发 set_params）与 Status 按钮
 - 服务当前前台运行，M4 将托管到 systemd（崩溃自拉起）+ 网络等待
+
+---
+
+## 14. M4 进度（2026-08-15）
+
+**M4 完成：模型热切换、检测结果落盘与记录管理、生产化退出/托管。**
+
+### 14.1 新增功能
+
+- **模型热切换**：服务端新增 `list_models` / `load_model` 命令，扫描
+  `models/*.engine`，运行中加载新引擎并原子替换（加载过程不阻塞主循环）；
+  校验输入 `1x3x640x640`、输出 `(N,6)`，不兼容引擎给出明确错误并保留原模型。
+  类别名文件约定 `models/<basename>.names`，缺失时沿用启动参数 `--names`。
+- **结果落盘**：每帧追加写 `out/records/detections-YYYYMMDD.jsonl`
+  （ts/seq/model/fps/conf/ng/dets/detections[]），按天分文件、逐行 flush。
+- **记录管理窗口**（`python-client/records_window.py`）：历史记录表、NG 统计、
+  只看 NG/模型/时间过滤、双击看详情、打开日志目录；查看器按钮打开，2s 自动刷新。
+- **查看器增强**：模型下拉热切换、暂停/继续（服务保持运行）、手动截图、
+  NG 自动截图（限频 5s）到 `out/screenshots/`，状态栏显示模型与累计 NG。
+- **生产化**：`start`/`stop` 改为暂停/恢复流（不退出服务），新增 `quit` 退出；
+  SIGINT/SIGTERM 优雅退出；修复 IpcServer 退出死锁（accept 线程阻塞导致
+  stop() join 卡死，改为非阻塞 accept + 轮询）；systemd unit 见
+  `deploy/hybrid-inspection.service`，使用说明见 `deploy/README.md`。
+
+### 14.2 验证
+
+- 模型切换：3631_fp16 ↔ 3631_test 热切换、状态/检测正常，错误模型安全拒绝；
+- 暂停/恢复：stop 后无新预览帧、服务存活，start 后恢复；
+- 记录：80 帧 320 目标、NG 记录/目标统计正确，JSONL 可解析；
+- 退出：`--frames N` 跑完正常退出（修复前卡死），Ctrl+C 正常；
+- 查看器离屏冒烟 + NG 截图生成通过。

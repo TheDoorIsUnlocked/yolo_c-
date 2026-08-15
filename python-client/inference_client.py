@@ -5,6 +5,7 @@ socket, preview frames from a POSIX shared-memory buffer.
 import json
 import mmap
 import os
+import queue
 import socket
 import struct
 import threading
@@ -59,6 +60,7 @@ class InferenceClient:
         self._last_error = None
         self._preview_seq = -1
         self._preview_ts = 0
+        self._responses = queue.Queue()  # command responses ({"req": cmd, ...})
 
     # ---------------- lifecycle ----------------
 
@@ -95,6 +97,44 @@ class InferenceClient:
         except OSError:
             return False
 
+    def request(self, cmd: str, params: dict | None = None,
+                timeout: float = 10.0):
+        """Send a command and wait for its matching response.
+
+        Responses carry a "req" field (service protocol v1.1); stale responses
+        from earlier commands are skipped. Returns the response dict or None on
+        timeout / disconnect.
+        """
+        if not self.send(cmd, params):
+            return None
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                resp = self._responses.get(timeout=deadline - time.time())
+            except queue.Empty:
+                return None
+            if resp.get("req") == cmd:
+                return resp
+        return None
+
+    def list_models(self, timeout: float = 5.0):
+        return self.request("list_models", timeout=timeout)
+
+    def load_model(self, name: str, timeout: float = 20.0):
+        return self.request("load_model", {"model": name}, timeout=timeout)
+
+    def set_conf(self, conf: float):
+        return self.request("set_params", {"conf": conf}, timeout=3.0)
+
+    def start_service(self, timeout: float = 3.0):
+        return self.request("start", timeout=timeout)
+
+    def stop_service(self, timeout: float = 3.0):
+        return self.request("stop", timeout=timeout)
+
+    def quit_service(self, timeout: float = 3.0):
+        return self.request("quit", timeout=timeout)
+
     # ---------------- results ----------------
 
     def latest_detections(self):
@@ -124,17 +164,24 @@ class InferenceClient:
             expected = w * h * 3
             if expected != frame_bytes or w != self.preview_w or h != self.preview_h:
                 return None, seq, ts
-            # read frame; retry if writer advanced mid-copy
-            for _ in range(3):
+            # Seqlock read: writer holds odd seq while memcpy is in progress.
+            # Retry while seq is odd (mid-write) or changed during the read.
+            for _ in range(5):
+                self._mm.seek(8)
+                seq = struct.unpack("<Q", self._mm.read(8))[0]
+                if seq & 1:  # writer active
+                    continue
                 self._mm.seek(PREVIEW_HEADER_SIZE)
                 data = np.frombuffer(
                     self._mm.read(expected), dtype=np.uint8
                 ).reshape(h, w, 3)
                 self._mm.seek(8)
                 seq2 = struct.unpack("<Q", self._mm.read(8))[0]
-                if seq2 == seq:
+                if seq2 == seq:  # coherent
                     break
                 seq = seq2
+            else:
+                return None, self._preview_seq, self._preview_ts
             self._preview_seq = seq
             self._preview_ts = ts
             return data, seq, ts
@@ -199,8 +246,13 @@ class InferenceClient:
                     msg = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                with self._lock:
-                    if "detections" in msg:
+                if "detections" in msg:
+                    with self._lock:
                         self._latest_detections = msg
-                    elif "status" in msg:
+                elif "req" in msg:
+                    # command response (status/list_models/load_model/...)
+                    self._responses.put(msg)
+                elif "status" in msg:
+                    # heartbeat status from the service
+                    with self._lock:
                         self._latest_status = msg
