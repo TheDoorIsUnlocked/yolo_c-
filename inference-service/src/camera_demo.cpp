@@ -191,6 +191,10 @@ int main(int argc, char **argv) {
         break;
       }
       bayerPtr = frame.data;
+      if (i == 0) {
+        printf("camera frame: %dx%d payload=%zu\n", frame.width, frame.height,
+               frame.size);
+      }
     } else {
       // Simulated camera: same raw frame each iteration.
     }
