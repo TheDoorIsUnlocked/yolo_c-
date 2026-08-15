@@ -1,7 +1,7 @@
 # 混合架构开发文档：Python 界面 + C++/TensorRT 推理服务
 
 > 版本：v0.1（2026-08-15）
-> 状态：M1、M2 已完成（2026-08-15），M3 待启动
+> 状态：M1、M2、M3 已完成（2026-08-15），M4 待启动
 
 ---
 
@@ -400,3 +400,57 @@ testdata/355_bayer.raw                             # 合成的 BayerRG8 测试�
 ./build/camera_demo --source camera:192.168.0.253 \
   --engine models/3631_fp16.engine --names models/3631.names --frames 300
 ```
+
+---
+
+## 13. M3 进度（2026-08-15）
+
+**M3 验收标准已达成：服务端发布共享内存预览帧 + Socket 检测结果，PyQt6 客户端
+实时显示相机画面与检测框。**
+
+### 13.1 交付物
+
+```text
+inference-service/src/ipc/ipc_server.{h,cpp}   # Unix Socket JSON + POSIX shm 预览
+inference-service/src/service_main.cpp         # 推理服务（采集→GPU预处理→TRT→发布）
+python-client/ipc_protocol.py                  # 协议常量（与 C++ 头对齐）
+python-client/inference_client.py              # 客户端：UDS 控制/结果 + shm 预览读取
+python-client/live_viewer.py                   # PyQt6 实时检测窗口
+tools/test_client.py                           # 无头 IPC 自检
+```
+
+### 13.2 协议（v1，按文档第 6 节）
+
+- 控制/状态/检测结果：Unix Domain Socket，JSON 每行一条
+  - 客户端→服务：`{"cmd":"start|stop|status|set_params","params":{...}}`
+  - 服务→客户端：状态心跳（1Hz）+ 每帧检测消息
+  - 检测消息：`{"seq":N,"ts_ms":...,"frame":{"w","h"},"detections":[{id,cls,conf,xyxy}]}`
+- 预览帧：POSIX 共享内存 `/hvs_preview`，64B 头（magic/seq/w/h/ts/frameBytes）+
+  720×480 BGR，seq 递增做无锁同步，读取端双重检查防撕裂
+
+### 13.3 验证结果（真机 MV-CU060-10GC）
+
+- 服务：fps≈14.2（真机），gpu_pre 7.0~8.5ms，infer ~21ms，抓帧 ~34ms
+- 客户端 8 秒测试：收到状态 138 条、检测消息 138 条、共享内存预览帧 120 帧
+  （~15fps 读取，画面均值 174.8 与实时场景一致）
+- PyQt6 界面离屏冒烟测试通过（offscreen 平台，5 秒无异常）
+
+### 13.4 使用示例（两个终端）
+
+```bash
+# 终端 1：启动服务（真机相机，Ctrl+C 停止）
+./build/service_main --source camera:192.168.0.253 \
+  --engine models/3631_fp16.engine --names models/3631.names
+
+# 终端 2：启动界面
+/home/ubuntu/miniconda3/envs/yolo26/bin/python python-client/live_viewer.py
+
+# 无头自检
+/home/ubuntu/miniconda3/envs/yolo26/bin/python tools/test_client.py --seconds 5
+```
+
+### 13.5 说明
+
+- `id` 目前为每帧序号（M4 接 ByteTrack 后为稳定目标 ID）
+- 界面支持 conf 滑杆（实时下发 set_params）与 Status 按钮
+- 服务当前前台运行，M4 将托管到 systemd（崩溃自拉起）+ 网络等待

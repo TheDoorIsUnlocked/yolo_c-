@@ -58,6 +58,15 @@ add_executable(camera_demo
   src/preprocess/gpu_preprocess.cpp
   src/capture/mvs_camera.cpp)
 
+add_executable(service_main
+  src/service_main.cpp
+  src/trt_engine.cpp
+  src/postprocess.cpp
+  src/preprocess.cpp
+  src/preprocess/gpu_preprocess.cpp
+  src/capture/mvs_camera.cpp
+  src/ipc/ipc_server.cpp)
+
 target_include_directories(inference_demo PRIVATE
   src
   ${NVINFER_INCLUDE}
@@ -83,6 +92,22 @@ target_link_libraries(camera_demo PRIVATE
   ${CUDART_LIB}
   ${MVS_LIB})
 set_target_properties(camera_demo PROPERTIES
+  BUILD_RPATH "/opt/MVS/lib/aarch64")
+
+target_include_directories(service_main PRIVATE
+  src
+  ${NVINFER_INCLUDE}
+  ${CUDA_INCLUDE_DIRS}
+  ${MVS_INCLUDE})
+target_link_libraries(service_main PRIVATE
+  ${OpenCV_LIBS}
+  ${NVINFER_LIB}
+  ${NVINFER_PLUGIN_LIB}
+  ${CUDART_LIB}
+  ${MVS_LIB}
+  pthread
+  rt)
+set_target_properties(service_main PROPERTIES
   BUILD_RPATH "/opt/MVS/lib/aarch64")
 
 install(TARGETS inference_demo RUNTIME DESTINATION bin)
