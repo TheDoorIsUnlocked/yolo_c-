@@ -188,3 +188,32 @@ bool TrtEngine::infer(const float *inputHost, float *outputHost, std::string &er
   }
   return true;
 }
+
+bool TrtEngine::inferFromDevice(const float *inputDevice, float *outputHost,
+                                std::string &err) {
+  if (!context_) {
+    err = "engine not loaded";
+    return false;
+  }
+  void *bindings[2];
+  bindings[engine_->getBindingIndex(input_->name.c_str())] =
+      const_cast<float *>(inputDevice);
+  bindings[engine_->getBindingIndex(output_->name.c_str())] = outputDevice_;
+
+  if (!context_->enqueueV2(bindings, stream_, nullptr)) {
+    err = "enqueueV2 failed";
+    return false;
+  }
+  cudaError_t ce = cudaMemcpyAsync(outputHost, outputDevice_, output_->bytes,
+                                   cudaMemcpyDeviceToHost, stream_);
+  if (ce != cudaSuccess) {
+    err = std::string("cudaMemcpyAsync D2H: ") + cudaGetErrorString(ce);
+    return false;
+  }
+  ce = cudaStreamSynchronize(stream_);
+  if (ce != cudaSuccess) {
+    err = std::string("cudaStreamSynchronize: ") + cudaGetErrorString(ce);
+    return false;
+  }
+  return true;
+}

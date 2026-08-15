@@ -5,7 +5,9 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_BUILD_TYPE Release)
 
-find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs videoio)
+find_package(OpenCV REQUIRED COMPONENTS
+  core imgproc imgcodecs videoio
+  cudaimgproc cudaarithm cudawarping cudev)
 
 # CUDA toolkit (Jetson: /usr/local/cuda-12.2)
 set(CUDA_ROOT "/usr/local/cuda" CACHE PATH "CUDA toolkit root")
@@ -30,6 +32,10 @@ find_library(NVINFER_PLUGIN_LIB nvinfer_plugin PATHS
   ${CUDA_ROOT}/lib64)
 find_library(CUDART_LIB cudart PATHS ${CUDA_ROOT}/lib64 /usr/local/cuda/lib64)
 
+# MVS SDK (Hikvision GigE camera)
+find_path(MVS_INCLUDE MvCameraControl.h PATHS /opt/MVS/include)
+find_library(MVS_LIB MvCameraControl PATHS /opt/MVS/lib/aarch64)
+
 if(NOT NVINFER_INCLUDE OR NOT NVINFER_LIB)
   message(FATAL_ERROR "TensorRT not found. Set NVINFER_INCLUDE/NVINFER_LIB or install libnvinfer-dev.")
 endif()
@@ -44,6 +50,14 @@ add_executable(preprocess_test
   src/preprocess_test.cpp
   src/preprocess.cpp)
 
+add_executable(camera_demo
+  src/camera_demo.cpp
+  src/trt_engine.cpp
+  src/postprocess.cpp
+  src/preprocess.cpp
+  src/preprocess/gpu_preprocess.cpp
+  src/capture/mvs_camera.cpp)
+
 target_include_directories(inference_demo PRIVATE
   src
   ${NVINFER_INCLUDE}
@@ -56,5 +70,19 @@ target_link_libraries(inference_demo PRIVATE
   ${CUDART_LIB})
 
 target_link_libraries(preprocess_test PRIVATE ${OpenCV_LIBS})
+
+target_include_directories(camera_demo PRIVATE
+  src
+  ${NVINFER_INCLUDE}
+  ${CUDA_INCLUDE_DIRS}
+  ${MVS_INCLUDE})
+target_link_libraries(camera_demo PRIVATE
+  ${OpenCV_LIBS}
+  ${NVINFER_LIB}
+  ${NVINFER_PLUGIN_LIB}
+  ${CUDART_LIB}
+  ${MVS_LIB})
+set_target_properties(camera_demo PROPERTIES
+  BUILD_RPATH "/opt/MVS/lib/aarch64")
 
 install(TARGETS inference_demo RUNTIME DESTINATION bin)

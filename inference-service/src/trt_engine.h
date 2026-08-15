@@ -39,6 +39,13 @@ class TrtEngine {
   // output tensor to host memory. Synchronizes on the internal stream.
   bool infer(const float *inputHost, float *outputHost, std::string &err);
 
+  // Like infer(), but the input tensor already lives in device memory (e.g.
+  // written by a GPU preprocessor). Skips the H2D copy.
+  bool inferFromDevice(const float *inputDevice, float *outputHost,
+                       std::string &err);
+
+  void *inputDevice() const { return inputDevice_; }
+
   const std::vector<TrtBinding> &bindings() const { return bindings_; }
   const TrtBinding *inputBinding() const { return input_; }
   const TrtBinding *outputBinding() const { return output_; }

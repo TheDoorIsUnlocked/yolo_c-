@@ -1,7 +1,7 @@
 # 混合架构开发文档：Python 界面 + C++/TensorRT 推理服务
 
 > 版本：v0.1（2026-08-15）
-> 状态：M1 已完成（2026-08-15），M2 待启动
+> 状态：M1、M2 已完成（2026-08-15），M3 待启动
 
 ---
 
@@ -335,4 +335,62 @@ testdata/                   # 对齐测试图（COCO 2 张 + 3631 val 3 张）
 python tools/make_baseline.py models/3631_fp16.engine img.jpg ... > /tmp/base.jsonl
 ./build/inference_demo ... img.jpg > /tmp/cpp.jsonl
 python tools/compare_results.py /tmp/base.jsonl /tmp/cpp.jsonl
+```
+
+---
+
+## 12. M2 进度（2026-08-15）
+
+**M2 验收标准已达成（模拟相机数据验证）：单帧预处理 ≤10ms，日志输出各阶段耗时。**
+
+### 12.1 交付物
+
+```text
+inference-service/src/capture/mvs_camera.{h,cpp}   # MVS SDK 采集（BayerRG8 3072x2048，双缓冲）
+inference-service/src/preprocess/gpu_preprocess.{h,cpp}  # GPU：Bayer→BGR→letterbox→RGB→NCHW
+inference-service/src/camera_demo.cpp              # 采集→GPU预处理→TRT 推理 demo（分阶段计时）
+tools/mvs_enum.py                                  # 相机枚举工具
+testdata/355_bayer.raw                             # 合成的 BayerRG8 测试帧（3072x2048）
+```
+
+### 12.2 验证结果（模拟相机：355_bayer.raw 循环 30 帧，3631_fp16 engine）
+
+预热帧剔除后：
+
+| 阶段 | 稳态耗时 |
+|---|---|
+| Bayer 上传（H2D） | 0.8 ms |
+| GPU Bayer→BGR | 0.03 ms |
+| GPU letterbox resize + border | 0.3 ms |
+| RGB/float/NCHW 转换 | 0.1 ms |
+| **GPU 预处理合计** | **3.4~5.2 ms（≤10ms ✓）** |
+| TRT FP16 推理（设备端输入，免 H2D） | 8.6~11 ms |
+| 后处理 | 0.01 ms |
+| **整帧合计** | **12~16 ms（≈62 FPS）** |
+
+### 12.3 关键结论
+
+1. **OpenCV C++ CUDA 可用**：`cv::cuda::cvtColor/resize/copyMakeBorder/split`
+   全部正常（文档风险 #1 在 C++ 侧不成立，无需自编译 OpenCV/VPI）。
+2. **设备端输入免拷贝**：GPU 预处理直接写入 TRT 输入张量
+   （`TrtEngine::inferFromDevice` 跳过 H2D），推理耗时降到 ~9-11ms。
+3. **真机联调待相机上线**：当前 eth0 无载波、MVS 枚举 0 台（相机未连接/未上电）。
+   相机模块已实现（枚举/开流/双缓冲抓帧/错误处理），相机恢复后直接
+   `camera_demo --source camera:192.168.0.253 ...` 即可联调。
+4. **GPU 去马赛克差异**：GPU Bayer→BGR 为简单插值，与 CPU 训练时的预处理有
+   细微差异——355.jpg 上检出框位置一致、置信度 ±3% 波动，且接近类别边界的
+   NG 框（conf≈0.9）可能翻转类别。后续可评估高质量去马赛克（VPI）或对 GPU
+   管线做同源校准。
+
+### 12.4 M2 使用示例
+
+```bash
+# 模拟相机数据（合成 Bayer 帧循环）
+./build/camera_demo --source bayer:testdata/355_bayer.raw \
+  --engine models/3631_fp16.engine --names models/3631.names \
+  --frames 30 --preview-dir out/m2
+
+# 真机（相机上线后）
+./build/camera_demo --source camera:192.168.0.253 \
+  --engine models/3631_fp16.engine --names models/3631.names --frames 300
 ```
